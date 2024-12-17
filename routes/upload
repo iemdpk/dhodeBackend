@@ -1,0 +1,46 @@
+// Import the required packages
+const express = require('express');
+const multer = require('multer');
+const { COSClient } = require('ibm-cos-sdk');
+
+// Set up your IBM Cloud Storage credentials
+const cosConfig = {
+  endpoint: 's3.us.cloud-object-storage.appdomain.cloud',
+  apiKeyId: 'your-api-key-id',
+  serviceInstanceId: 'your-service-instance-id',
+  bucketName: 'your-bucket-name',
+};
+
+// Create a new COS client
+const cosClient = new COSClient(cosConfig);
+
+// Set up the Express server
+const app = express();
+
+// Set up the Multer middleware for handling file uploads
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB file size limit
+});
+
+// Create a REST API endpoint for uploading images
+app.post('/upload-image', upload.single('image'), (req, res) => {
+  // Get the uploaded image file
+  const file = req.file;
+  // Upload the image to IBM Cloud Storage
+  cosClient.putObject({
+    Bucket: cosConfig.bucketName,
+    Key: file.originalname,
+    Body: file.buffer,
+  }, (err, data) => {
+    if (err) {
+      console.log(err);
+      res.status(500).send({ message: 'Error uploading image' });
+    } else {
+      console.log(`Image uploaded successfully: ${data.Key}`);
+      res.send({ message: 'Image uploaded successfully' });
+    }
+  });
+});
+
+
