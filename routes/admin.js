@@ -15,7 +15,8 @@ router.get('/',async (req, res) => {
 
 router.get('/create_category',async (req, res) => {
     let category = req.query.category;
-    let a = await main.insertOne({category:category});
+    let image = req.query.image;
+    let a = await main.insertOne({category:category,image:image});
     res.send(a);
 });
 
