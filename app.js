@@ -11,6 +11,7 @@ app.use(cors());
 // Import and use routes (if these files are properly configured)
 app.use('/auth', require('./routes/auth'));
 app.use('/admin', require('./routes/admin'));
+app.use('/sharepoint', require('./routes/sharepoint'));
 
 // Root route
 app.get('/', (req, res) => {

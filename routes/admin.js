@@ -2,11 +2,14 @@ const express = require('express')
 const router = express.Router()
 var uuid = require("uuid");
 const { MongoClient } = require("mongodb");
-
+const { ObjectId } = require("mongodb");
 const uri = "mongodb+srv://iemdpk:Imback2play@localserver.cwqbg.mongodb.net";
 const client = new MongoClient(uri);
+const axios  = require('axios');
 
 let main = client.db("Dhode").collection("category");
+let sharepoint_api = "http://192.168.1.9:5000/";
+
 
 router.get('/',async (req, res) => {
     res.send("This is Admin");
@@ -40,10 +43,76 @@ router.get('/create_Product',async (req, res) => {
 
 
 router.get('/show_product',async (req, res) => {
-    let main2 = client.db("Dhode").collection("product");
-    let a = await main2.find().toArray();
+    let main2 =  await client.db("Dhode").collection("product").find({category_id:req.query.category_id}).toArray();
+    await main2.map((e)=>{
+        e.cart = 0;
+    });
+    res.send(main2);
+});
+
+router.get('/create_order',async (req, res) => {
+
+    let name = req.query.name;
+    let address = req.query.address;
+    let phone = req.query.phone;
+    let order = req.query.order;
+    let totalPrice = req.query.totalPrice;
+    let email = req.query.email;
+    let bucketId = Math.random().toString(36).substr(2, 9)
+
+    axios.get(sharepoint_api+'add_order?bucketId='+bucketId+"&name="+name+"&address="+address+"&phone="+phone+"&email="+email+"&order="+order+"&status=pending&totalPrice="+totalPrice)
+
+    let a = await client.db("Dhode").collection("order").insertOne({
+        bucketId:bucketId,
+        name:name,
+        address:address,
+        phone:phone,
+        email:email,
+        order:order,
+        dateTime:new Date().toLocaleString(),
+        status:"pending",
+        totalPrice:totalPrice
+    });
+    res.send(a);
+
+});
+
+
+
+router.get('/showOrders',async (req, res) => {
+    let email = req.query.email;
+    let main2 =  await client.db("Dhode").collection("order").find({email:email, status:"pending"}).toArray();
+    res.send(main2);
+});
+
+router.get('/createAccount',async (req, res) => {
+    let email = req.query.email;
+    let notification = req.query.notificationToken;
+    let name = req.query.name;
+    let main2 =  await client.db("Dhode").collection("account").insertOne({email:email,notification:notification,name:name});
+    res.send(main2);
+});
+
+
+router.get('/complete_profile',async (req, res) => {
+
+    let email = req.query.email;
+    let streetAddress = req.query.streetAddress;
+    let apartment = req.query.apartment;
+    let city = req.query.city;
+    let state = req.query.state;
+    let zip = req.query.zip;
+    let phone = req.query.phone;
+    
+    let a = await client.db("Dhode").collection("account").updateOne({email:email},{$set:{phone:phone,streetAddress:streetAddress,apartment:apartment,city:city,state:state,zip:zip}});
     res.send(a);
 });
+
+router.get('/getAccount',async (req, res) => {
+    let email = req.query.email;
+    let main2 =  await client.db("Dhode").collection("account").find({email:email}).toArray();
+    res.send(main2); 
+})
   
 
 module.exports = router
