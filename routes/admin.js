@@ -59,9 +59,8 @@ router.get('/create_order',async (req, res) => {
     let totalPrice = req.query.totalPrice;
     let email = req.query.email;
     let bucketId = Math.random().toString(36).substr(2, 9)
-
-    axios.get(sharepoint_api+'add_order?bucketId='+bucketId+"&name="+name+"&address="+address+"&phone="+phone+"&email="+email+"&order="+order+"&status=pending&totalPrice="+totalPrice)
-
+    let slot = req.query.slotTiming;
+    
     let a = await client.db("Dhode").collection("order").insertOne({
         bucketId:bucketId,
         name:name,
@@ -71,7 +70,8 @@ router.get('/create_order',async (req, res) => {
         order:order,
         dateTime:new Date().toLocaleString(),
         status:"pending",
-        totalPrice:totalPrice
+        totalPrice:totalPrice,
+        slot:slot,
     });
     res.send(a);
 
@@ -89,8 +89,15 @@ router.get('/createAccount',async (req, res) => {
     let email = req.query.email;
     let notification = req.query.notificationToken;
     let name = req.query.name;
-    let main2 =  await client.db("Dhode").collection("account").insertOne({email:email,notification:notification,name:name});
-    res.send(main2);
+
+    let find =  await client.db("Dhode").collection("account").findOne({email:email});
+    if(find){
+        res.status(200).send({ message: "Account already exists" });
+    } else {
+        let main2 =  await client.db("Dhode").collection("account").insertOne({email:email,notification:notification,name:name});
+        res.status(200).send(main2);
+    }
+    
 });
 
 
@@ -103,8 +110,11 @@ router.get('/complete_profile',async (req, res) => {
     let state = req.query.state;
     let zip = req.query.zip;
     let phone = req.query.phone;
+    let completeAddressFetched = req.query.completeAddressFetched;
+    let Lat = req.query.Lat;
+    let long = req.query.long;
     
-    let a = await client.db("Dhode").collection("account").updateOne({email:email},{$set:{phone:phone,streetAddress:streetAddress,apartment:apartment,city:city,state:state,zip:zip}});
+    let a = await client.db("Dhode").collection("account").updateOne({email:email},{$set:{phone:phone,streetAddress:streetAddress,apartment:apartment,city:city,state:state,zip:zip,completeAddressFetched:completeAddressFetched,lat:Lat,long:long}});
     res.send(a);
 });
 
