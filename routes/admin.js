@@ -6,6 +6,7 @@ const { ObjectId } = require("mongodb");
 const uri = "mongodb+srv://iemdpk:Imback2play@localserver.cwqbg.mongodb.net";
 const client = new MongoClient(uri);
 const axios  = require('axios');
+const { execFile } = require('child_process');
 
 let main = client.db("Dhode").collection("category");
 let sharepoint_api = "http://192.168.1.9:5000/";
@@ -60,6 +61,7 @@ router.get('/create_order',async (req, res) => {
     let email = req.query.email;
     let bucketId = Math.random().toString(36).substr(2, 9)
     let slot = req.query.slotTiming;
+  
     
     let a = await client.db("Dhode").collection("order").insertOne({
         bucketId:bucketId,
@@ -73,6 +75,29 @@ router.get('/create_order',async (req, res) => {
         totalPrice:totalPrice,
         slot:slot,
     });
+
+    try {
+        const { stdout, stderr } = await new Promise((resolve, reject) => {
+            execFile('python3', ['./order.py',bucketId,name,address,phone,email,str(order),'Pending',totalPrice], (error, stdout, stderr) => {
+            if (error) {
+                reject(error);
+            } else {
+                resolve({ stdout, stderr });
+            }
+            });
+        });
+
+    if (stdout) {
+        console.log(stdout);
+    }
+    if (stderr) {
+        console.log("This is Error ", stderr);
+    }
+    } catch (error) {
+        console.log(error);
+    }
+
+        
     res.send(a);
 
 });
@@ -124,5 +149,11 @@ router.get('/getAccount',async (req, res) => {
     res.send(main2); 
 })
   
+
+router.get('/demoLogin',async (req, res) => {
+    let main2 = await client.db("Dhode").collection("demo").find().toArray();
+    res.send(main2);
+});
+
 
 module.exports = router
