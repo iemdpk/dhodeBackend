@@ -20,7 +20,9 @@ router.get('/',async (req, res) => {
 router.get('/create_category',async (req, res) => {
     let category = req.query.category;
     let image = req.query.image;
-    let a = await main.insertOne({category:category,image:image});
+    let time = req.query.time;
+    let totalCapacity = req.query.totalCapacity;
+    let a = await main.insertOne({category:category,image:image,time:time,totalCapacity:totalCapacity});
     res.send(a);
 });
 
