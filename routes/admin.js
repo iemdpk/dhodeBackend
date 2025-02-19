@@ -10,7 +10,7 @@ const { execFile } = require('child_process');
 
 let main = client.db("Dhode").collection("category");
 let sharepoint_api = "http://192.168.1.9:5000/";
-
+const moment = require('moment');
 
 router.get('/',async (req, res) => {
     res.send("This is Admin");
@@ -20,7 +20,7 @@ router.get('/',async (req, res) => {
 router.get('/create_category',async (req, res) => {
     let category = req.query.category;
     let image = req.query.image;
-    let time = req.query.time;
+    let time = req.query.time;slotDate
     let totalCapacity = req.query.totalCapacity;
     let a = await main.insertOne({category:category,image:image,time:time,totalCapacity:totalCapacity});
     res.send(a);
@@ -55,15 +55,29 @@ router.get('/show_product',async (req, res) => {
 
 router.get('/create_order',async (req, res) => {
 
+    let slot = req.query.slotTiming;
+    const month = moment().format('MM'); // Current month (e.g., 10 for October)
+    const date = moment().format('DD');  // Current date (e.g., 15)
+    const slotNo = slot.replace("Slot ","");                    // Slot number
+    const centerNumber = '001';         // Center number
+    let orderId = "";
+
+    if(slotNo != "E-Laundry"){
+        orderId = `${month}${date}${slotNo}${centerNumber}${Math.floor(Math.random() * 90000) + 10000}`;
+    }
+    else{
+        orderId = `${month}${date}${moment().format('HHmm')}${centerNumber}${Math.floor(Math.random() * 90000) + 10000}`;
+    }
     let name = req.query.name;
     let address = req.query.address;
     let phone = req.query.phone;
     let order = req.query.order;
     let totalPrice = req.query.totalPrice;
     let email = req.query.email;
-    let bucketId = Math.random().toString(36).substr(2, 9)
-    let slot = req.query.slotTiming;
-  
+    let bucketId = orderId;
+    let slotDate = req.query.slotDate;
+    let tax = req.query.tax;
+    let complete = req.query.completeAddress
     
     let a = await client.db("Dhode").collection("order").insertOne({
         bucketId:bucketId,
@@ -73,14 +87,17 @@ router.get('/create_order',async (req, res) => {
         email:email,
         order:order,
         dateTime:new Date().toLocaleString(),
-        status:"pending",
+        status:slotNo != "E-Laundry" ? "Booked" : "Assigned",
         totalPrice:totalPrice,
         slot:slot,
+        slotDate:slotDate,
+        tax:tax,
+        completeAddress :complete,
     });
 
     try {
         const { stdout, stderr } = await new Promise((resolve, reject) => {
-            execFile('python3', ['./order.py',bucketId,name,address,phone,email,str(order),'Pending',totalPrice], (error, stdout, stderr) => {
+            execFile('python3', ['routes/order.py',bucketId,name,address,phone,email,JSON.stringify(order),'Pending',totalPrice], (error, stdout, stderr) => {
             if (error) {
                 reject(error);
             } else {
@@ -108,7 +125,7 @@ router.get('/create_order',async (req, res) => {
 
 router.get('/showOrders',async (req, res) => {
     let email = req.query.email;
-    let main2 =  await client.db("Dhode").collection("order").find({email:email, status:"pending"}).toArray();
+    let main2 =  await client.db("Dhode").collection("order").find({email:email}).toArray();
     res.send(main2);
 });
 
@@ -155,6 +172,13 @@ router.get('/getAccount',async (req, res) => {
 router.get('/demoLogin',async (req, res) => {
     let main2 = await client.db("Dhode").collection("demo").find().toArray();
     res.send(main2);
+});
+
+router.get('/update_order',async (req, res) => {
+    let bucketId = req.query.bucketId;
+    let order = req.query.order;
+    let a = await client.db("Dhode").collection("order").updateOne({bucketId:bucketId},{$set:{order:order}});
+    res.send(a);
 });
 
 
