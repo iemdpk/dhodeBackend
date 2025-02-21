@@ -169,8 +169,9 @@ router.get('/createAccount',async (req, res) => {
 });
 
 
-router.get('/complete_profile',async (req, res) => {
+router.get('/add_location',async (req, res) => {
 
+    let userId = req.query.userId;
     let email = req.query.email;
     let streetAddress = req.query.streetAddress;
     let apartment = req.query.apartment;
@@ -182,10 +183,16 @@ router.get('/complete_profile',async (req, res) => {
     let Lat = req.query.Lat;
     let long = req.query.long;
     
-    let a = await client.db("Dhode").collection("account").updateOne({email:email},{$set:{phone:phone,streetAddress:streetAddress,apartment:apartment,city:city,state:state,zip:zip,completeAddressFetched:completeAddressFetched,lat:Lat,long:long}});
+    let a = await client.db("Dhode").collection("location").insertOne({userId:userId,email:email,phone:phone,streetAddress:streetAddress,apartment:apartment,city:city,state:state,zip:zip,completeAddressFetched:completeAddressFetched,lat:Lat,long:long});
     res.send(a);
 });
 
+router.get('/get_location',async (req, res) => {
+    let email = req.query.email;
+    let main2 =  await client.db("Dhode").collection("location").find({email:email}).toArray();
+    res.send(main2); 
+})
+  
 router.get('/getAccount',async (req, res) => {
     let email = req.query.email;
     let main2 =  await client.db("Dhode").collection("account").find({email:email}).toArray();
@@ -204,6 +211,12 @@ router.get('/update_order',async (req, res) => {
     let a = await client.db("Dhode").collection("order").updateOne({bucketId:bucketId},{$set:{order:order}});
     res.send(a);
 });
+
+router.get('/get_pincode',async (req, res) => {
+    let pincode = req.query.pincode;
+    let main2 =  await client.db("Dhode").collection("pincode").find({pincode:pincode}).toArray();
+    res.send(main2); 
+})
 
 
 module.exports = router
