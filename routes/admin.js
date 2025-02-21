@@ -7,10 +7,11 @@ const uri = "mongodb+srv://iemdpk:Imback2play@localserver.cwqbg.mongodb.net";
 const client = new MongoClient(uri);
 const axios  = require('axios');
 const { execFile } = require('child_process');
+const moment = require('moment');
 
 let main = client.db("Dhode").collection("category");
 let sharepoint_api = "http://192.168.1.9:5000/";
-const moment = require('moment');
+
 
 router.get('/',async (req, res) => {
     res.send("This is Admin");
@@ -133,12 +134,13 @@ router.get('/createAccount',async (req, res) => {
     let email = req.query.email;
     let notification = req.query.notificationToken;
     let name = req.query.name;
+    const created_account  =moment().format('YYYY-MM-DD')
 
     let find =  await client.db("Dhode").collection("account").findOne({email:email});
     if(find){
         res.status(200).send({"acknowledged":true,"insertedId":"account already existe"});
     } else {
-        let main2 =  await client.db("Dhode").collection("account").insertOne({email:email,notification:notification,name:name});
+        let main2 =  await client.db("Dhode").collection("account").insertOne({email:email,notification:notification,name:name,created_account:created_account});
         res.status(200).send(main2);
     }
     
