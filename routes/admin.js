@@ -137,10 +137,32 @@ router.get('/createAccount',async (req, res) => {
     const created_account  =moment().format('YYYY-MM-DD')
 
     let find =  await client.db("Dhode").collection("account").findOne({email:email});
+    
     if(find){
         res.status(200).send({"acknowledged":true,"insertedId":"account already existe"});
     } else {
         let main2 =  await client.db("Dhode").collection("account").insertOne({email:email,notification:notification,name:name,created_account:created_account});
+        try {
+        const { stdout, stderr } = await new Promise((resolve, reject) => {
+            execFile('python3', ['routes/account.py',email,name], (error, stdout, stderr) => {
+            if (error) {
+                reject(error);
+            } else {
+                resolve({ stdout, stderr });
+            }
+            });
+        });
+
+        if (stdout) {
+            console.log(stdout);
+        }
+        if (stderr) {
+            console.log("This is Error ", stderr);
+        }
+        } catch (error) {
+            console.log(error);
+        }
+
         res.status(200).send(main2);
     }
     
