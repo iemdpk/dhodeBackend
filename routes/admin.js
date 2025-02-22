@@ -57,14 +57,26 @@ router.get('/show_product',async (req, res) => {
 router.get('/create_order',async (req, res) => {
 
     let slot = req.query.slotTiming;
-    const month = moment().tz("Asia/Kolkata").format('MM'); // Current month (e.g., 10 for October)
-    const date = moment().tz("Asia/Kolkata").format('DD');  // Current date (e.g., 15)
+    
     const slotNo = slot.replace("Slot ","");                    // Slot number
     const centerNumber = '001';         // Center number
     let orderId = "";
+    let slotDate1 = req.query.slotDate;
 
+    let month = "";
+    let date = "";
+    
+    if(slotDate1[1] == "today"){
+        month = moment().tz("Asia/Kolkata").format('MM'); // Current month (e.g., 10 for October)
+        date = moment().tz("Asia/Kolkata").format('DD');  // Current date (e.g., 15)
+    }
+    else{
+        month = moment().tz("Asia/Kolkata").add(1,"days").format('MM'); // Current month (e.g., 10 for October)
+        date = moment().tz("Asia/Kolkata").add(1,"days").format('DD');  // Current date (e.g., 15)
+    }
+    
     if(slotNo != "E-Laundry"){
-        orderId = `${month}${date}${slotNo}${centerNumber}${Math.floor(Math.random() * 90000) + 10000}`;
+        orderId = `${date}${month}${slotNo}${centerNumber}${Math.floor(Math.random() * 90000) + 10000}`;
     }
     else{
         orderId = `${month}${date}${moment().tz("Asia/Kolkata").format('HHmm')}${centerNumber}${Math.floor(Math.random() * 90000) + 10000}`;
@@ -94,6 +106,7 @@ router.get('/create_order',async (req, res) => {
         slotDate:slotDate,
         tax:tax,
         completeAddress :complete,
+        slotDate:`${date}/${month}`
     });
 
     try {
