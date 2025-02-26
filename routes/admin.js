@@ -532,8 +532,7 @@ table, td { color: #000000; } </style>
     })
 
     html = html + `
-
-    <div class="u-row-container" style="padding: 0px;background-color: transparent">
+ <div class="u-row-container" style="padding: 0px;background-color: transparent">
         <div class="u-row" style="margin: 0 auto;min-width: 320px;max-width: 500px;overflow-wrap: break-word;word-wrap: break-word;word-break: break-word;background-color: transparent;">
           <div style="border-collapse: collapse;display: table;width: 100%;height: 100%;background-color: transparent;">
             <!--[if (mso)|(IE)]><table width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding: 0px;background-color: transparent;" align="center"><table cellpadding="0" cellspacing="0" border="0" style="width:500px;"><tr style="background-color: transparent;"><![endif]-->
@@ -552,7 +551,7 @@ table, td { color: #000000; } </style>
             <td style="overflow-wrap:break-word;word-break:break-word;padding:30px 10px 66px 20px;font-family:arial,helvetica,sans-serif;" align="left">
               
         <div style="font-size: 14px; line-height: 140%; text-align: left; word-wrap: break-word;">
-          <p style="font-size: 14px; line-height: 140%; margin: 0px;"><span style="font-family: Montserrat, sans-serif; font-size: 14px; line-height: 19.6px;"><strong>Tax</strong><span style="color: #666666; font-size: 14px; line-height: 19.6px;"> ${tax} KG</span></span></p>
+          <p style="font-size: 14px; line-height: 140%; margin: 0px;"><span style="font-family: Montserrat, sans-serif; font-size: 14px; line-height: 19.6px;"><strong>Tax</strong><span style="color: #666666; font-size: 14px; line-height: 19.6px;"></span></span></p>
         </div>
       
             </td>
@@ -575,7 +574,7 @@ table, td { color: #000000; } </style>
             <td style="overflow-wrap:break-word;word-break:break-word;padding:30px 10px 66px 20px;font-family:arial,helvetica,sans-serif;" align="left">
               
         <div style="font-size: 14px; line-height: 140%; text-align: left; word-wrap: break-word;">
-          <p style="font-size: 14px; line-height: 140%; margin: 0px;"><strong><span style="font-family: Montserrat, sans-serif; font-size: 16px; line-height: 22.4px;">Rs.${e.cart * JSON.parse(e.product_price)}</span></strong></p>
+          <p style="font-size: 14px; line-height: 140%; margin: 0px;"><strong><span style="font-family: Montserrat, sans-serif; font-size: 16px; line-height: 22.4px;">Rs.${tax}</span></strong></p>
         </div>
       
             </td>
