@@ -107,7 +107,8 @@ router.get('/create_order',async (req, res) => {
         slotDate:slotDate,
         tax:tax,
         completeAddress :complete,
-        slotDate:`${date}/${month}`
+        slotDate:`${date}/${month}`,
+        editable:1,
     });
 
     try {
