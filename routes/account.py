@@ -15,8 +15,8 @@ ctx = ClientContext(SITE_URL).with_credentials(credentials)
 
 
 item_data = {
-    "email": sys.argv[1],
-    "name": sys.argv[2],
+    "PhoneNumber": sys.argv[1],
+    "name": "Using Phone number",
     
 }
 
