@@ -112,7 +112,7 @@ router.get('/create_order',async (req, res) => {
     });
 
     try {
-        const { stdout, stderr } = await new Promise((resolve, reject) => {
+        const { stdout, stderr } =  new Promise((resolve, reject) => {
             execFile('python3', ['routes/order.py',bucketId,name,address,phone,email,JSON.stringify(order),'Pending',totalPrice], (error, stdout, stderr) => {
             if (error) {
                 reject(error);
@@ -705,6 +705,7 @@ table, td { color: #000000; } </style>
         const mailOptions = {
         from: "billing@dhode.com",
         to: email,
+        cc: "deepak@dhode.com",
         subject: "Your Laundry Order is Booked! 🧺✨ Order id is "+bucketId,
         html:html,
     };
@@ -727,20 +728,20 @@ router.get('/showOrders',async (req, res) => {
 });
 
 router.get('/createAccount',async (req, res) => {
-    let email = req.query.email;
+    let number = req.query.number;
     let notification = req.query.notificationToken;
-    let name = req.query.name;
+    
     const created_account  =moment().tz("Asia/Kolkata").format('YYYY-MM-DD')
 
-    let find =  await client.db("Dhode").collection("account").findOne({email:email});
+    let find =  await client.db("Dhode").collection("account").findOne({number:number});
     
     if(find){
         res.status(200).send({"acknowledged":true,"insertedId":"account already existe"});
     } else {
-        let main2 =  await client.db("Dhode").collection("account").insertOne({email:email,notification:notification,name:name,created_account:created_account});
+        let main2 =  await client.db("Dhode").collection("account").insertOne({number:number,notification:notification,created_account:created_account});
         try {
-        const { stdout, stderr } = await new Promise((resolve, reject) => {
-            execFile('python3', ['routes/account.py',email,name], (error, stdout, stderr) => {
+        const { stdout, stderr } = new Promise((resolve, reject) => {
+            execFile('python3', ['routes/account.py',number], (error, stdout, stderr) => {
             if (error) {
                 reject(error);
             } else {
@@ -766,7 +767,6 @@ router.get('/createAccount',async (req, res) => {
 
 
 router.get('/add_location',async (req, res) => {
-
     let userId = req.query.userId;
     let email = req.query.email;
     let streetAddress = req.query.streetAddress;
@@ -778,8 +778,9 @@ router.get('/add_location',async (req, res) => {
     let completeAddressFetched = req.query.completeAddressFetched;
     let Lat = req.query.Lat;
     let long = req.query.long;
-    
-    let a = await client.db("Dhode").collection("location").insertOne({userId:userId,email:email,phone:phone,streetAddress:streetAddress,apartment:apartment,city:city,state:state,zip:zip,completeAddressFetched:completeAddressFetched,lat:Lat,long:long});
+    let name = req.query.name;
+    await client.db("Dhode").collection("account").updateOne({number:phone},{$set:{email:email,name:name}});
+    let a = await client.db("Dhode").collection("location").insertOne({name:name,userId:userId,email:email,phone:phone,streetAddress:streetAddress,apartment:apartment,city:city,state:state,zip:zip,completeAddressFetched:completeAddressFetched,lat:Lat,long:long});
     res.send(a);
 });
 
@@ -790,8 +791,8 @@ router.get('/get_location',async (req, res) => {
 })
   
 router.get('/getAccount',async (req, res) => {
-    let email = req.query.email;
-    let main2 =  await client.db("Dhode").collection("account").find({email:email}).toArray();
+    let number = req.query.number;
+    let main2 =  await client.db("Dhode").collection("account").find({number:number}).toArray();
     res.send(main2); 
 })
   
@@ -814,6 +815,46 @@ router.get('/get_pincode',async (req, res) => {
     let pincode = req.query.pincode;
     let main2 =  await client.db("Dhode").collection("pincode").find({pincode:pincode}).toArray();
     res.send(main2); 
+})
+
+router.get('/generate_otp',async (req, res) => {
+    let otp = req.query.otp;
+    let number = req.query.number;
+
+    let main2 =  await client.db("Dhode").collection("auth").insertOne({number:number,otp:otp});
+
+    try {
+      const { stdout, stderr } = new Promise((resolve, reject) => {
+          execFile('python3', ['routes/account.py',number,"Using Phone"], (error, stdout, stderr) => {
+          if (error) {
+              reject(error);
+          } else {
+              resolve({ stdout, stderr });
+          }
+          });
+      });
+
+      if (stdout) {
+          console.log(stdout);
+      }
+      if (stderr) {
+          console.log("This is Error ", stderr);
+      }
+      } catch (error) {
+          console.log(error);
+      }
+      
+      
+      await axios.get('https://www.fast2sms.com/dev/bulkV2?authorization=GIt1H62cK7SuP8TsCFzZUWpO4LdhVYkRMJfQBNyxma9l0jDneiFvRt85kOPsb7yxcSHWKlU1wmdTJYnI&route=otp&variables_values='+JSON.parse(otp)+'&flash=0&numbers='+number)
+        .then(fast2sms_res => {
+        console.log("This is sended",fast2sms_res.data); 
+      }).catch((e)=>{
+        console.log("exit")
+      })
+    
+      return "sended";
+
+    
 })
 
 
