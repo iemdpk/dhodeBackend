@@ -19,7 +19,7 @@ app.use('/rider', require('./routes/rider'));
 app.get('/', (req, res) => {
     res.send("Server is Running");
 });
-
+console.log("Hello world")
 // Set up AWS credentials
 AWS.config.update({
     region: 'ap-south-1',
