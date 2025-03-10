@@ -8,7 +8,7 @@ const IBM = require('ibm-cos-sdk');
 
 // Use CORS middleware
 app.use(cors());
-
+console.log("This is running");
 // Import and use routes (if these files are properly configured)
 app.use('/auth', require('./routes/auth'));
 app.use('/admin', require('./routes/admin'));
