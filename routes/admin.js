@@ -477,10 +477,10 @@ table, td { color: #000000; } </style>
            <table role="presentation" style="width: 100%; border-collapse: collapse; background-color: #ffffff; max-width: 500px; margin: auto;">
              <tr>
                  <td style="width: 70%; padding: 15px; font-family: Arial, sans-serif; font-size: 14px; color: #333; font-weight: bold;">
-                     ${e["product_name"]} <span style="color: #666; font-size: 14px;">(${((e.cart * JSON.parse(e.product_price))/e.kg_price).toFixed(2)} KG)</span>
+                     ${e["product_name"]} <span style="color: #666; font-size: 14px;">(${(parseInt(e.cart * JSON.parse(e.product_price))/e.kg_price)} KG)</span>
                  </td>
                  <td style="width: 30%; padding: 15px; font-family: Arial, sans-serif; font-size: 16px; color: #333; font-weight: bold; text-align: right;">
-                     Rs.${(e.cart * JSON.parse(e.product_price)).toFixed(2)}
+                     Rs.${parseInt(e.cart * JSON.parse(e.product_price))}
                  </td>
              </tr>
          </table>
