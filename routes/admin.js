@@ -705,6 +705,7 @@ table, td { color: #000000; } </style>
         const mailOptions = {
         from: "billing@dhode.com",
         to: email,
+        cc:"deepak@dhode.com",
         subject: "Your Laundry Order is Confirmed! 🧺✨ Order id is "+bucketId,
         html:html,
     };
