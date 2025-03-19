@@ -92,7 +92,8 @@ router.get('/create_order',async (req, res) => {
     let slotDate = req.query.slotDate;
     let tax = req.query.tax;
     let complete = req.query.completeAddress
-    
+    let subscription = req.query.subscription;
+
     let a = await client.db("Dhode").collection("order").insertOne({
         bucketId:bucketId,
         name:name,
@@ -107,7 +108,8 @@ router.get('/create_order',async (req, res) => {
         slotDate:slotDate,
         tax:tax,
         completeAddress :complete,
-        slotDate:`${date}/${month}`
+        slotDate:`${date}/${month}`,
+        subscription:subscription
     });
 
     try {
