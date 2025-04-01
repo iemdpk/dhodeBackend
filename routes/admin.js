@@ -63,6 +63,7 @@ router.get('/create_order',async (req, res) => {
     const centerNumber = '001';         // Center number
     let orderId = "";
     let slotDate1 = req.query.slotDate;
+    
 
     let month = "";
     let date = "";
@@ -93,6 +94,7 @@ router.get('/create_order',async (req, res) => {
     let tax = req.query.tax;
     let complete = req.query.completeAddress
     let subscription = req.query.subscription;
+    let coupon = req.query.coupon;
 
     let a = await client.db("Dhode").collection("order").insertOne({
         bucketId:bucketId,
@@ -109,9 +111,39 @@ router.get('/create_order',async (req, res) => {
         tax:tax,
         completeAddress :complete,
         slotDate:`${date}/${month}`,
-        subscription:subscription
+        subscription:subscription,
+        coupon:coupon,
     });
 
+    // subscription logic
+    if(subscription == "true"){
+      
+      let userDetail = await client.db("Dhode").collection("account").findOne({email:email});
+      let totalVis = parseInt(userDetail.totalVisit) - 1;
+
+      if(totalVis != 0){
+      await client.db("Dhode").collection('account').updateOne({email:email},{$set:{ totalVisit:totalVis }});
+      JSON.parse(order).map(async (e,index)=>{
+        if(e.product_price_subs != undefined){
+
+          if(e.product_name == "Wash-Fold"){
+            await client.db("Dhode").collection('account').updateOne({email:email},{$set:{ washandfold:e.lessSubs }});
+          }
+          
+          if(e.product_name == "Wash-Iron"){
+            await client.db("Dhode").collection('account').updateOne({email:email},{$set:{ washandiron:e.lessSubs }});
+          }
+  
+        }
+      })
+     }
+     else{
+      client.db("Dhode").collection('account').updateOne({email:email},{$unset:{ totalVisit:"",subscription:"",washandfold:"",washandiron:"",endSubs:"" }});
+     }
+
+    }
+
+ 
     try {
         const { stdout, stderr } = await new Promise((resolve, reject) => {
             execFile('python3', ['routes/order.py',bucketId,name,address,phone,email,JSON.stringify(order),'Pending',totalPrice], (error, stdout, stderr) => {
@@ -817,6 +849,37 @@ router.get('/get_pincode',async (req, res) => {
     let pincode = req.query.pincode;
     let main2 =  await client.db("Dhode").collection("pincode").find({pincode:pincode}).toArray();
     res.send(main2); 
+})
+
+router.get('/get_coupon',async (req, res) => {
+
+  let coupon = req.query.coupon;
+  let email = req.query.email;
+
+  let couponF =  await client.db("Dhode").collection("coupon").find({name:coupon}).toArray();
+  if(couponF.length != 0){
+  let totalOrderwithCoupon = await client.db("Dhode").collection("order").find({email:email,couponCode:coupon}).toArray();
+  
+  let expiry = moment(couponF[0].expiryDate).tz("Asia/Kolkata").format('YYYY-MM-DD');
+  let current = moment().tz("Asia/Kolkata").format('YYYY-MM-DD');
+
+  if(moment(current).isAfter(expiry)){
+    res.send([])
+} else {
+
+    if(totalOrderwithCoupon.length <=  JSON.parse(couponF[0].howmany)){
+      res.send(couponF)
+    }
+    else{
+      res.send([])
+    }
+
+}
+  }
+  else{
+    res.send([])
+  }
+  
 })
 
 
