@@ -116,34 +116,33 @@ router.get('/create_order',async (req, res) => {
     });
 
     // subscription logic
-    if(subscription == "true"){
+    // if(subscription == "true"){
       
-      let userDetail = await client.db("Dhode").collection("account").findOne({email:email});
-      let totalVis = parseInt(userDetail.totalVisit) - 1;
+    //   let userDetail = await client.db("Dhode").collection("account").findOne({email:email});
+    //   let totalVis = parseInt(userDetail.totalVisit) - 1;
+    //   if(totalVis != 0){
+    //   await client.db("Dhode").collection('account').updateOne({email:email},{$set:{ totalVisit:totalVis }});
 
-      if(totalVis != 0){
-      await client.db("Dhode").collection('account').updateOne({email:email},{$set:{ totalVisit:totalVis }});
-      JSON.parse(order).map(async (e,index)=>{
-        if(e.product_price_subs != undefined){
+    //   JSON.parse(order).map(async (e,index)=>{
+    //     if(e.product_price_subs != undefined){
 
-          if(e.product_name == "Wash-Fold"){
-            await client.db("Dhode").collection('account').updateOne({email:email},{$set:{ washandfold:e.lessSubs }});
-          }
+    //       if(e.product_name == "Wash-Fold"){
+    //         await client.db("Dhode").collection('account').updateOne({email:email},{$set:{ washandfold:e.lessSubs }});
+    //       }
           
-          if(e.product_name == "Wash-Iron"){
-            await client.db("Dhode").collection('account').updateOne({email:email},{$set:{ washandiron:e.lessSubs }});
-          }
+    //       if(e.product_name == "Wash-Iron"){
+    //         await client.db("Dhode").collection('account').updateOne({email:email},{$set:{ washandiron:e.lessSubs }});
+    //       }
   
-        }
-      })
-     }
-     else{
-      client.db("Dhode").collection('account').updateOne({email:email},{$unset:{ totalVisit:"",subscription:"",washandfold:"",washandiron:"",endSubs:"" }});
-     }
+    //     }
+    //   })
+    //  }
+    //  else{
+    //   client.db("Dhode").collection('account').updateOne({email:email},{$unset:{ totalVisit:"",subscription:"",washandfold:"",washandiron:"",endSubs:"" }});
+    //  }
 
-    }
+    // }
 
- 
     try {
         const { stdout, stderr } = await new Promise((resolve, reject) => {
             execFile('python3', ['routes/order.py',bucketId,name,address,phone,email,JSON.stringify(order),'Pending',totalPrice], (error, stdout, stderr) => {
