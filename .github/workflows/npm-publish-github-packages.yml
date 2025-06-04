@@ -22,6 +22,6 @@ jobs:
       with:
         node-version: ${{ matrix.node-version }}
         cache: 'npm'
-    - run: npm install
-    - run: npm install
-    - run: pm2 restart 0
+    - run: npm ci
+    # - run: npm install
+    # - run: pm2 restart 0
