@@ -8,6 +8,8 @@ const IBM = require('ibm-cos-sdk');
 
 // Use CORS middleware
 app.use(cors());
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Import and use routes (if these files are properly configured)
 app.use('/auth', require('./routes/auth'));

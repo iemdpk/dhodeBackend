@@ -2,7 +2,6 @@ const express = require('express')
 const router = express.Router()
 var uuid = require("uuid");
 const { MongoClient } = require("mongodb");
-const { execFile } = require("child_process");
 
 const uri = "mongodb+srv://deepakmishra:aW5478901@snatched.uad3ly3.mongodb.net";
 const client = new MongoClient(uri);
