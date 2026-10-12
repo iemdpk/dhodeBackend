@@ -339,14 +339,114 @@ router.get('/get_available_coupons', async (req, res) => {
 router.get('/subscription_plans', async (req, res) => {
     try {
         const service = req.query.service || '';
-        const filter = { isActive: { $ne: false } };
+        const filter = {};
+        if (req.query.includeInactive !== 'true') {
+            filter.isActive = { $ne: false };
+        }
         if (service) {
             filter.service = new RegExp(`^${service}$`, 'i');
         }
-        const plans = await client.db("Dhode").collection("subscription_plans").find(filter).sort({ price: 1 }).toArray();
+        const plans = await client.db("Dhode").collection("subscription_plans").find(filter).sort({ service: 1, price: 1 }).toArray();
         return res.status(200).send(plans);
     } catch (err) {
         console.error("Error in subscription_plans:", err);
+        return res.status(500).send({ error: err.message });
+    }
+});
+
+router.post('/subscription_plans', async (req, res) => {
+    try {
+        const data = req.body || {};
+        const name = (data.plan_name || data.name || '').trim();
+        if (!name) return res.status(400).send({ error: 'Plan name is required' });
+
+        const doc = {
+            plan_name: name,
+            name: name,
+            service: data.service || 'Laundry',
+            price: Number(data.price) || 0,
+            allowanceKg: Number(data.allowanceKg) || 0,
+            kgAllowance: Number(data.allowanceKg) || 0,
+            allowanceQty: Number(data.allowanceQty) || 0,
+            quantityAllowance: Number(data.allowanceQty) || 0,
+            visits: Number(data.visits) || 0,
+            validityDays: Number(data.validityDays) || 30,
+            carryForward: Boolean(data.carryForward),
+            discountsBenefits: data.discountsBenefits || '',
+            usageLimits: data.usageLimits || '',
+            description: data.description || '',
+            isActive: data.isActive !== false,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString()
+        };
+
+        const result = await client.db("Dhode").collection("subscription_plans").insertOne(doc);
+        return res.status(201).send({ success: true, insertedId: result.insertedId });
+    } catch (err) {
+        console.error("Error creating subscription plan:", err);
+        return res.status(500).send({ error: err.message });
+    }
+});
+
+router.put('/subscription_plans/:id', async (req, res) => {
+    try {
+        const id = req.params.id;
+        const data = req.body || {};
+        const name = (data.plan_name || data.name || '').trim();
+        if (!name) return res.status(400).send({ error: 'Plan name is required' });
+
+        const doc = {
+            plan_name: name,
+            name: name,
+            service: data.service || 'Laundry',
+            price: Number(data.price) || 0,
+            allowanceKg: Number(data.allowanceKg) || 0,
+            kgAllowance: Number(data.allowanceKg) || 0,
+            allowanceQty: Number(data.allowanceQty) || 0,
+            quantityAllowance: Number(data.allowanceQty) || 0,
+            visits: Number(data.visits) || 0,
+            validityDays: Number(data.validityDays) || 30,
+            carryForward: Boolean(data.carryForward),
+            discountsBenefits: data.discountsBenefits || '',
+            usageLimits: data.usageLimits || '',
+            description: data.description || '',
+            isActive: data.isActive !== false,
+            updated_at: new Date().toISOString()
+        };
+
+        await client.db("Dhode").collection("subscription_plans").updateOne(
+            { _id: new ObjectId(id) },
+            { $set: doc }
+        );
+        return res.status(200).send({ success: true });
+    } catch (err) {
+        console.error("Error updating subscription plan:", err);
+        return res.status(500).send({ error: err.message });
+    }
+});
+
+router.delete('/subscription_plans/:id', async (req, res) => {
+    try {
+        const id = req.params.id;
+        await client.db("Dhode").collection("subscription_plans").deleteOne({ _id: new ObjectId(id) });
+        return res.status(200).send({ success: true });
+    } catch (err) {
+        console.error("Error deleting subscription plan:", err);
+        return res.status(500).send({ error: err.message });
+    }
+});
+
+router.patch('/subscription_plans/:id/status', async (req, res) => {
+    try {
+        const id = req.params.id;
+        const { isActive } = req.body;
+        await client.db("Dhode").collection("subscription_plans").updateOne(
+            { _id: new ObjectId(id) },
+            { $set: { isActive: Boolean(isActive), updated_at: new Date().toISOString() } }
+        );
+        return res.status(200).send({ success: true });
+    } catch (err) {
+        console.error("Error toggling subscription plan status:", err);
         return res.status(500).send({ error: err.message });
     }
 });
