@@ -99,6 +99,8 @@ router.all('/create_order', async (req, res) => {
         const complete = params.completeAddress || "";
         const subscription = params.subscription || "false";
         const coupon = params.coupon || "none";
+        const coinsUsed = parseInt(params.coinsUsed || 0, 10);
+        const discountAmount = parseFloat(params.discountAmount || 0);
 
         const orderDoc = {
             bucketId: bucketId,
@@ -116,9 +118,40 @@ router.all('/create_order', async (req, res) => {
             completeAddress: complete,
             subscription: subscription,
             coupon: coupon,
+            couponCode: coupon,
+            discountAmount: discountAmount,
+            coinsUsed: coinsUsed
         };
 
         const insertResult = await client.db("Dhode").collection("order").insertOne(orderDoc);
+
+        // Deduct Dhode Coins if redeemed on this order (1 coin = ₹1)
+        if (coinsUsed > 0 && email) {
+            try {
+                const user = await client.db("Dhode").collection("account").findOne({ email: email });
+                const currentCoins = typeof user?.dhodeCoins === 'number' ? user.dhodeCoins : 0;
+                const actualCoins = Math.min(coinsUsed, currentCoins);
+                if (actualCoins > 0) {
+                    await client.db("Dhode").collection("account").updateOne(
+                        { email: email },
+                        { $set: { dhodeCoins: Math.max(0, currentCoins - actualCoins) } }
+                    );
+                    await client.db("Dhode").collection("coin_transactions").insertOne({
+                        email: email,
+                        type: 'USED',
+                        coins: actualCoins,
+                        reason: `Payment discount for laundry order #${bucketId}`,
+                        orderId: bucketId,
+                        date: moment().tz("Asia/Kolkata").format("YYYY-MM-DD HH:mm:ss")
+                    });
+                    console.log(`[Coins] Deducted ${actualCoins} Dhode Coins from ${email} for order #${bucketId}`);
+                }
+            } catch (coinErr) {
+                console.error("Error deducting coins in create_order:", coinErr);
+            }
+        }
+
+        // Note: Normal laundry orders do NOT award referral coins (only subscription purchases do)
 
         // Immediate lightning-fast response back to user
         return res.status(200).send({
@@ -146,22 +179,55 @@ router.get('/showOrders',async (req, res) => {
 router.all('/createAccount', async (req, res) => {
     try {
         const params = { ...req.query, ...req.body };
-        let email = params.email;
+        let email = (params.email || '').trim();
         let notification = params.notificationToken;
-        let name = params.name;
-        let referralCodeUsed = params.referralCode || params.ref;
+        let name = params.name || '';
+        let referralCodeUsed = (params.referralCode || params.ref || '').trim();
         const created_account = moment().tz("Asia/Kolkata").format('YYYY-MM-DD');
 
         let find = await client.db("Dhode").collection("account").findOne({ email: email });
         
         if (find) {
-            // Ensure existing user has referral code backfilled
+            const updates = {};
             if (!find.referralCode) {
                 const myCode = "DHODE" + Math.random().toString(36).substring(2, 6).toUpperCase();
-                await client.db("Dhode").collection("account").updateOne({ _id: find._id }, { $set: { referralCode: myCode, dhodeCoins: find.dhodeCoins || 0 } });
+                updates.referralCode = myCode;
             }
-            return res.status(200).send({ "acknowledged": true, "insertedId": "account already existe" });
+            if (find.dhodeCoins === undefined || find.dhodeCoins === null) {
+                updates.dhodeCoins = 0;
+            }
+            // If user did not have a referrer previously and provides one on login
+            if (!find.referredBy && referralCodeUsed) {
+                const referrer = await client.db("Dhode").collection("account").findOne({
+                    referralCode: { $regex: new RegExp(`^${referralCodeUsed}$`, 'i') }
+                });
+                if (referrer && referrer.email !== email && referrer.referralCode !== (find.referralCode || updates.referralCode)) {
+                    updates.referredBy = referrer.referralCode;
+                    console.log(`[Referral] Linked existing user ${email} to referrer ${referrer.email} (${referrer.referralCode})`);
+                }
+            }
+            if (Object.keys(updates).length > 0) {
+                await client.db("Dhode").collection("account").updateOne({ _id: find._id }, { $set: updates });
+            }
+            return res.status(200).send({
+                acknowledged: true,
+                insertedId: "account already existe",
+                referralCode: find.referralCode || updates.referralCode,
+                referredBy: find.referredBy || updates.referredBy || null
+            });
         } else {
+            // Validate referrer code if provided
+            let validReferredBy = null;
+            if (referralCodeUsed) {
+                const referrer = await client.db("Dhode").collection("account").findOne({
+                    referralCode: { $regex: new RegExp(`^${referralCodeUsed}$`, 'i') }
+                });
+                if (referrer && referrer.email !== email) {
+                    validReferredBy = referrer.referralCode;
+                    console.log(`[Referral] New user ${email} registered with referral code from ${referrer.email} (${referrer.referralCode})`);
+                }
+            }
+
             // Generate unique referral code for this new user
             const myCode = "DHODE" + Math.random().toString(36).substring(2, 6).toUpperCase();
             const accountDoc = {
@@ -170,7 +236,7 @@ router.all('/createAccount', async (req, res) => {
                 name: name,
                 created_account: created_account,
                 referralCode: myCode,
-                referredBy: referralCodeUsed || null,
+                referredBy: validReferredBy,
                 dhodeCoins: 0,
                 referralRewardIssued: false
             };
@@ -184,11 +250,64 @@ router.all('/createAccount', async (req, res) => {
                 name: name
             }).catch(e => console.error("Error sending welcome email:", e.message));
 
-            return res.status(200).send({ ...main2, referralCode: myCode });
+            return res.status(200).send({
+                ...main2,
+                referralCode: myCode,
+                referredBy: validReferredBy
+            });
         }
     } catch (err) {
         console.error("Error in createAccount:", err);
         return res.status(500).send({ acknowledged: false, error: err.message });
+    }
+});
+
+router.all('/apply_referral_code', async (req, res) => {
+    try {
+        const params = { ...req.query, ...req.body };
+        const email = (params.email || '').trim();
+        const code = (params.code || params.referralCode || '').trim();
+
+        if (!email || !code) {
+            return res.status(400).send({ success: false, error: 'Email and referral code are required' });
+        }
+
+        const user = await client.db("Dhode").collection("account").findOne({ email: email });
+        if (!user) {
+            return res.status(404).send({ success: false, error: 'User not found' });
+        }
+
+        if (user.referredBy) {
+            return res.status(400).send({ success: false, error: 'You have already applied a referral code.' });
+        }
+
+        if (user.referralCode && user.referralCode.toLowerCase() === code.toLowerCase()) {
+            return res.status(400).send({ success: false, error: 'You cannot use your own referral code.' });
+        }
+
+        const referrer = await client.db("Dhode").collection("account").findOne({
+            referralCode: { $regex: new RegExp(`^${code}$`, 'i') }
+        });
+
+        if (!referrer || referrer.email === email) {
+            return res.status(404).send({ success: false, error: 'Invalid referral code.' });
+        }
+
+        await client.db("Dhode").collection("account").updateOne(
+            { _id: user._id },
+            { $set: { referredBy: referrer.referralCode } }
+        );
+
+        console.log(`[Referral] Referral code ${referrer.referralCode} applied for user ${email}`);
+
+        return res.status(200).send({
+            success: true,
+            message: `Referral code applied! When you buy a subscription, ${referrer.name || 'your friend'} will earn 100 Dhode Coins.`,
+            referredBy: referrer.referralCode
+        });
+    } catch (err) {
+        console.error("Error in apply_referral_code:", err);
+        return res.status(500).send({ success: false, error: err.message });
     }
 });
 
@@ -244,51 +363,104 @@ router.get('/get_pincode',async (req, res) => {
     res.send(main2); 
 })
 
-router.get('/get_coupon',async (req, res) => {
+router.get('/get_coupon', async (req, res) => {
+    try {
+        const coupon = (req.query.coupon || '').trim();
+        const email = (req.query.email || '').trim();
+        const service = (req.query.service || 'Laundry').trim();
 
-  let coupon = req.query.coupon;
-  let email = req.query.email;
+        if (!coupon) return res.status(200).send([]);
 
-  let couponF =  await client.db("Dhode").collection("coupon").find({name:coupon}).toArray();
-  if(couponF.length != 0){
-  let totalOrderwithCoupon = await client.db("Dhode").collection("order").find({email:email,couponCode:coupon}).toArray();
-  
-  let expiry = moment(couponF[0].expiryDate).tz("Asia/Kolkata").format('YYYY-MM-DD');
-  let current = moment().tz("Asia/Kolkata").format('YYYY-MM-DD');
+        const couponRegex = new RegExp(`^${coupon}$`, 'i');
+        const couponF = await client.db("Dhode").collection("coupon").find({
+            $or: [{ name: couponRegex }, { code: couponRegex }]
+        }).toArray();
 
-  if(moment(current).isAfter(expiry)){
-    res.send([])
-} else {
+        if (!couponF || couponF.length === 0) {
+            return res.status(200).send([]);
+        }
 
-    if(totalOrderwithCoupon.length <=  JSON.parse(couponF[0].howmany)){
-      res.send(couponF)
+        const c = couponF[0];
+
+        // Check if coupon is marked inactive
+        if (c.isActive === false) {
+            return res.status(200).send([]);
+        }
+
+        // Check expiry date
+        if (c.expiryDate && c.expiryDate !== 'No Expiry') {
+            const expiry = moment(c.expiryDate).tz("Asia/Kolkata").format('YYYY-MM-DD');
+            const current = moment().tz("Asia/Kolkata").format('YYYY-MM-DD');
+            if (moment(current).isAfter(expiry)) {
+                return res.status(200).send([]);
+            }
+        }
+
+        // Check category / service match
+        if (c.category && c.category.toLowerCase() !== 'all' && service) {
+            if (c.category.toLowerCase() !== service.toLowerCase()) {
+                return res.status(200).send([]);
+            }
+        }
+
+        // Check per-user limit
+        const limit = parseInt(c.howmany, 10) || 1;
+        if (email) {
+            const usedCount = await client.db("Dhode").collection("order").countDocuments({
+                email: email,
+                $or: [
+                    { coupon: c.name },
+                    { couponCode: c.name },
+                    { coupon: c.code },
+                    { couponCode: c.code },
+                    { coupon: coupon },
+                    { couponCode: coupon }
+                ]
+            });
+            if (usedCount >= limit) {
+                return res.status(200).send([]);
+            }
+        }
+
+        const normalized = {
+            _id: c._id,
+            name: c.name,
+            code: c.code || c.name,
+            discount: Number(c.discount) || 0,
+            discountType: c.discountType || (c.benefit && c.benefit.toLowerCase().includes('free 2kg') ? 'free_qty' : 'percentage'),
+            benefit: c.benefit || c.description || `${c.discount}% discount`,
+            description: c.description || c.benefit || `${c.discount}% discount`,
+            category: c.category || c.service || 'All',
+            minAmount: Number(c.minAmount) || 0,
+            freeQty: Number(c.freeQty) || 0,
+            freeUnit: c.freeUnit || 'kg',
+            product: c.product || c.productName || 'All',
+            expiryDate: c.expiryDate || 'No Expiry',
+            howmany: limit,
+            instructions: c.instructions || 'Apply coupon code at checkout.'
+        };
+
+        return res.status(200).send([normalized]);
+    } catch (err) {
+        console.error("Error in get_coupon:", err);
+        return res.status(500).send([]);
     }
-    else{
-      res.send([])
-    }
-
-}
-  }
-  else{
-    res.send([])
-  }
-  
-})
+});
 
 
 // ------------------ COUPON SYSTEM (Order Summary Available Coupons) ------------------
 router.get('/get_available_coupons', async (req, res) => {
     try {
-        const email = req.query.email || '';
-        const service = req.query.service || 'Laundry';
+        const email = (req.query.email || '').trim();
+        const service = (req.query.service || 'Laundry').trim();
         const current = moment().tz("Asia/Kolkata").format('YYYY-MM-DD');
 
-        const allCoupons = await client.db("Dhode").collection("coupon").find().toArray();
+        const allCoupons = await client.db("Dhode").collection("coupon").find({ isActive: { $ne: false } }).toArray();
         const available = [];
 
         for (const c of allCoupons) {
             // Check expiry
-            if (c.expiryDate) {
+            if (c.expiryDate && c.expiryDate !== 'No Expiry') {
                 const expiry = moment(c.expiryDate).tz("Asia/Kolkata").format('YYYY-MM-DD');
                 if (moment(current).isAfter(expiry)) {
                     continue;
@@ -307,7 +479,12 @@ router.get('/get_available_coupons', async (req, res) => {
                 const limit = parseInt(c.howmany, 10) || 1;
                 const usedCount = await client.db("Dhode").collection("order").countDocuments({
                     email: email,
-                    $or: [{ coupon: c.name }, { couponCode: c.name }]
+                    $or: [
+                        { coupon: c.name },
+                        { couponCode: c.name },
+                        { coupon: c.code },
+                        { couponCode: c.code }
+                    ]
                 });
                 if (usedCount >= limit) {
                     continue;
@@ -317,13 +494,18 @@ router.get('/get_available_coupons', async (req, res) => {
             available.push({
                 _id: c._id,
                 name: c.name,
-                code: c.name,
-                discount: c.discount,
+                code: c.code || c.name,
+                discount: Number(c.discount) || 0,
+                discountType: c.discountType || (c.benefit && c.benefit.toLowerCase().includes('free 2kg') ? 'free_qty' : 'percentage'),
                 description: c.description || c.benefit || `${c.discount}% discount`,
                 benefit: c.benefit || c.description || `${c.discount}% discount`,
-                category: c.category || 'All',
+                category: c.category || c.service || 'All',
                 expiryDate: c.expiryDate || 'No Expiry',
-                howmany: c.howmany,
+                howmany: parseInt(c.howmany, 10) || 1,
+                minAmount: Number(c.minAmount) || 0,
+                freeQty: Number(c.freeQty) || 0,
+                freeUnit: c.freeUnit || 'kg',
+                product: c.product || c.productName || 'All',
                 instructions: c.instructions || 'Tap apply to redeem on this order.'
             });
         }
@@ -514,7 +696,7 @@ router.get('/user_subscription_status', async (req, res) => {
 // ------------------ REFER & EARN — DHODE COINS ------------------
 router.get('/referral_info', async (req, res) => {
     try {
-        const email = req.query.email || '';
+        const email = (req.query.email || '').trim();
         if (!email) return res.status(400).send({ error: 'Email required' });
 
         let user = await client.db("Dhode").collection("account").findOne({ email: email });
@@ -543,7 +725,8 @@ router.get('/referral_info', async (req, res) => {
             name: u.name || 'Friend',
             email: u.email ? u.email.replace(/(.{2})(.*)(?=@)/, (gp1, gp2, gp3) => gp2 + "*".repeat(Math.max(1, gp3.length))) : 'Customer',
             date: u.created_account || moment().format('YYYY-MM-DD'),
-            status: (u.subscription && u.subscription !== 'false' && u.subscription !== 'Normal Order' && u.subscription !== 'normal-order')
+            rewarded: !!u.referralRewardIssued,
+            status: u.referralRewardIssued
                 ? 'Completed (Earned 100 Coins)'
                 : 'Registered (Subscription Pending)'
         }));
@@ -553,6 +736,7 @@ router.get('/referral_info', async (req, res) => {
         return res.status(200).send({
             referralCode: user.referralCode,
             referralLink: `https://dhode.in/refer?code=${user.referralCode}`,
+            referredBy: user.referredBy || null,
             coinBalance: currentCoins,
             earnedCoins: earnedCoins,
             usedCoins: usedCoins,
@@ -569,7 +753,7 @@ router.get('/referral_info', async (req, res) => {
 router.all('/pay_with_coins', async (req, res) => {
     try {
         const params = { ...req.query, ...req.body };
-        const email = params.email;
+        const email = (params.email || '').trim();
         const coinsToUse = parseInt(params.coins || 0, 10);
         const planPrice = parseInt(params.price || 0, 10);
 
@@ -578,7 +762,7 @@ router.all('/pay_with_coins', async (req, res) => {
         const user = await client.db("Dhode").collection("account").findOne({ email: email });
         if (!user) return res.status(404).send({ success: false, error: 'User not found' });
 
-        const availableCoins = user.dhodeCoins || 0;
+        const availableCoins = typeof user.dhodeCoins === 'number' ? user.dhodeCoins : 0;
         if (coinsToUse > availableCoins) {
             return res.status(400).send({ success: false, error: 'Insufficient Dhode Coins' });
         }
@@ -603,7 +787,7 @@ router.all('/pay_with_coins', async (req, res) => {
 router.all('/activate_subscription', async (req, res) => {
     try {
         const params = { ...req.query, ...req.body };
-        const email = params.email;
+        const email = (params.email || '').trim();
         const planName = params.plan;
         const service = params.service || 'Laundry';
         const washandfold = parseFloat(params.washandfold || 0);
@@ -613,7 +797,7 @@ router.all('/activate_subscription', async (req, res) => {
         const date = moment().tz("Asia/Kolkata").add(30, "days").format("YYYY-MM-DD");
 
         const user = await client.db("Dhode").collection("account").findOne({ email: email });
-        if (!user) return res.status(404).send({ error: 'User not found' });
+        if (!user) return res.status(404).send({ acknowledged: false, error: 'User not found' });
 
         await client.db("Dhode").collection("account").updateOne(
             { email: email },
@@ -629,36 +813,44 @@ router.all('/activate_subscription', async (req, res) => {
             }
         );
 
+        let remainingUserCoins = typeof user.dhodeCoins === 'number' ? user.dhodeCoins : 0;
+
         if (coinsUsed > 0) {
+            const actualDeduct = Math.min(coinsUsed, remainingUserCoins);
+            remainingUserCoins = Math.max(0, remainingUserCoins - actualDeduct);
             await client.db("Dhode").collection("account").updateOne(
                 { email: email },
-                { $inc: { dhodeCoins: -coinsUsed } }
+                { $set: { dhodeCoins: remainingUserCoins } }
             );
             await client.db("Dhode").collection("coin_transactions").insertOne({
                 email: email,
                 type: 'USED',
-                coins: coinsUsed,
-                reason: `Payment for ${planName} subscription`,
+                coins: actualDeduct,
+                reason: `Payment discount for ${planName} subscription`,
                 date: moment().tz("Asia/Kolkata").format("YYYY-MM-DD HH:mm:ss")
             });
         }
 
+        // Award 100 Dhode Coins to Referrer when referred user buys a subscription (Rule: Only on subscription purchase)
+        let referrerRewarded = false;
+        let referrerEmail = null;
         if (user.referredBy && !user.referralRewardIssued) {
             const referrer = await client.db("Dhode").collection("account").findOne({
-                referralCode: user.referredBy
+                referralCode: { $regex: new RegExp(`^${user.referredBy.trim()}$`, 'i') }
             });
 
             if (referrer) {
+                const currentRefCoins = typeof referrer.dhodeCoins === 'number' ? referrer.dhodeCoins : 0;
                 await client.db("Dhode").collection("account").updateOne(
                     { _id: referrer._id },
-                    { $inc: { dhodeCoins: 100 } }
+                    { $set: { dhodeCoins: currentRefCoins + 100 } }
                 );
 
                 await client.db("Dhode").collection("coin_transactions").insertOne({
                     email: referrer.email,
                     type: 'EARNED',
                     coins: 100,
-                    reason: `Referral reward for ${user.name || user.email}'s subscription purchase`,
+                    reason: `Referral reward: ${user.name || user.email} purchased a subscription!`,
                     referredUser: user.email,
                     date: moment().tz("Asia/Kolkata").format("YYYY-MM-DD HH:mm:ss")
                 });
@@ -667,7 +859,9 @@ router.all('/activate_subscription', async (req, res) => {
                     { _id: user._id },
                     { $set: { referralRewardIssued: true, referralRewardDate: date } }
                 );
-                console.log(`[Referral] 100 Dhode Coins awarded to ${referrer.email} for referral of ${user.email}`);
+                referrerRewarded = true;
+                referrerEmail = referrer.email;
+                console.log(`[Referral Reward] 100 Dhode Coins awarded to ${referrer.email} because ${user.email} purchased subscription ${planName}!`);
             }
         }
 
@@ -675,8 +869,14 @@ router.all('/activate_subscription', async (req, res) => {
             acknowledged: true,
             email: email,
             subscription: planName,
+            service: service,
             endSubs: date,
-            coinsUsed: coinsUsed
+            coinsUsed: coinsUsed,
+            remainingCoins: remainingUserCoins,
+            referrerRewarded: referrerRewarded,
+            message: referrerRewarded
+                ? `Subscription activated! Your referrer (${referrerEmail}) was awarded 100 Dhode Coins.`
+                : 'Subscription activated successfully!'
         });
     } catch (err) {
         console.error("Error in activate_subscription:", err);
