@@ -300,6 +300,37 @@ router.all('/apply_referral_code', async (req, res) => {
 
         console.log(`[Referral] Referral code ${referrer.referralCode} applied for user ${email}`);
 
+        // If user already has an active subscription, award referral coins to referrer immediately!
+        const hasActiveSub = user.subscription &&
+            user.subscription !== 'false' &&
+            user.subscription !== 'Normal Order' &&
+            user.subscription !== 'normal-order' &&
+            user.subscription !== 'Not Subscribed';
+
+        if (hasActiveSub && !user.referralRewardIssued) {
+            const currentRefCoins = typeof referrer.dhodeCoins === 'number' ? referrer.dhodeCoins : 0;
+            await client.db("Dhode").collection("account").updateOne(
+                { _id: referrer._id },
+                { $set: { dhodeCoins: currentRefCoins + 100 } }
+            );
+
+            const rewardTimestamp = moment().tz("Asia/Kolkata").format("YYYY-MM-DD HH:mm:ss");
+            await client.db("Dhode").collection("coin_transactions").insertOne({
+                email: referrer.email,
+                type: 'EARNED',
+                coins: 100,
+                reason: `Referral reward: ${user.name || user.email} has an active subscription!`,
+                referredUser: user.email,
+                date: rewardTimestamp
+            });
+
+            await client.db("Dhode").collection("account").updateOne(
+                { _id: user._id },
+                { $set: { referralRewardIssued: true, referralRewardDate: rewardTimestamp } }
+            );
+            console.log(`[Referral Immediate Reward] 100 Dhode Coins awarded to ${referrer.email} upon code apply because ${user.email} already has subscription ${user.subscription}!`);
+        }
+
         return res.status(200).send({
             success: true,
             message: `Referral code applied! When you buy a subscription, ${referrer.name || 'your friend'} will earn 100 Dhode Coins.`,
@@ -709,8 +740,42 @@ router.get('/referral_info', async (req, res) => {
         }
 
         const referredUsers = await client.db("Dhode").collection("account").find({
-            referredBy: user.referralCode
+            referredBy: { $regex: new RegExp(`^${user.referralCode.trim()}$`, 'i') }
         }).toArray();
+
+        // Auto-reconcile rewards for any referred users who have an active subscription
+        for (const u of referredUsers) {
+            const hasActiveSub = u.subscription &&
+                u.subscription !== 'false' &&
+                u.subscription !== 'Normal Order' &&
+                u.subscription !== 'normal-order' &&
+                u.subscription !== 'Not Subscribed';
+
+            if (hasActiveSub && !u.referralRewardIssued) {
+                user.dhodeCoins = (typeof user.dhodeCoins === 'number' ? user.dhodeCoins : 0) + 100;
+                await client.db("Dhode").collection("account").updateOne(
+                    { _id: user._id },
+                    { $set: { dhodeCoins: user.dhodeCoins } }
+                );
+
+                const rewardTimestamp = moment().tz("Asia/Kolkata").format("YYYY-MM-DD HH:mm:ss");
+                await client.db("Dhode").collection("coin_transactions").insertOne({
+                    email: user.email,
+                    type: 'EARNED',
+                    coins: 100,
+                    reason: `Referral reward: ${u.name || u.email} purchased a subscription!`,
+                    referredUser: u.email,
+                    date: rewardTimestamp
+                });
+
+                await client.db("Dhode").collection("account").updateOne(
+                    { _id: u._id },
+                    { $set: { referralRewardIssued: true, referralRewardDate: rewardTimestamp } }
+                );
+                u.referralRewardIssued = true;
+                console.log(`[Referral Reward Reconciled] 100 Coins credited to ${user.email} for referred subscriber ${u.email}`);
+            }
+        }
 
         const txns = await client.db("Dhode").collection("coin_transactions").find({ email: email }).sort({ date: -1 }).toArray();
 
@@ -855,9 +920,10 @@ router.all('/activate_subscription', async (req, res) => {
                     date: moment().tz("Asia/Kolkata").format("YYYY-MM-DD HH:mm:ss")
                 });
 
+                const rewardTimestamp = moment().tz("Asia/Kolkata").format("YYYY-MM-DD HH:mm:ss");
                 await client.db("Dhode").collection("account").updateOne(
                     { _id: user._id },
-                    { $set: { referralRewardIssued: true, referralRewardDate: date } }
+                    { $set: { referralRewardIssued: true, referralRewardDate: rewardTimestamp } }
                 );
                 referrerRewarded = true;
                 referrerEmail = referrer.email;
