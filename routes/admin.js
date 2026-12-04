@@ -101,6 +101,9 @@ router.all('/create_order', async (req, res) => {
         const coupon = params.coupon || "none";
         const coinsUsed = parseInt(params.coinsUsed || 0, 10);
         const discountAmount = parseFloat(params.discountAmount || 0);
+        const paymentMethod = params.paymentMethod || "COD";
+        const paymentOrderId = params.paymentOrderId || "";
+        const paymentStatus = params.paymentStatus || (paymentMethod === "CASHFREE" ? "PAID" : "PENDING");
 
         const orderDoc = {
             bucketId: bucketId,
@@ -120,7 +123,10 @@ router.all('/create_order', async (req, res) => {
             coupon: coupon,
             couponCode: coupon,
             discountAmount: discountAmount,
-            coinsUsed: coinsUsed
+            coinsUsed: coinsUsed,
+            paymentMethod: paymentMethod,
+            paymentOrderId: paymentOrderId,
+            paymentStatus: paymentStatus
         };
 
         const insertResult = await client.db("Dhode").collection("order").insertOne(orderDoc);
@@ -221,21 +227,13 @@ router.all('/create_cashfree_order', async (req, res) => {
             return res.status(400).send({ success: false, message: 'Invalid order amount' });
         }
 
-        const appId = process.env.CASHFREE_APP_ID || '';
-        const secretKey = process.env.CASHFREE_SECRET_KEY || '';
-        const isProd = process.env.CASHFREE_ENV === 'PRODUCTION';
+        const appId = process.env.CASHFREE_APP_ID || '14853868b0acd9ffa3b3e99105c6835841';
+        const secretKey = process.env.CASHFREE_SECRET_KEY || 'cfsk_ma_prod_dbfc46e8ed51a43e874d26d9486c7f2c_a3f80b55';
+        const isProd = secretKey.startsWith('cfsk_ma_prod_') || process.env.CASHFREE_ENV === 'PRODUCTION';
         const cfBaseUrl = isProd ? 'https://api.cashfree.com/pg' : 'https://sandbox.cashfree.com/pg';
 
         if (!appId || !secretKey) {
-            console.warn('[Cashfree] API credentials not set. Returning simulation session for testing.');
-            return res.status(200).send({
-                success: true,
-                order_id: customOrderId,
-                payment_session_id: `session_sim_${Date.now()}`,
-                order_amount: orderAmount,
-                order_status: 'ACTIVE',
-                mode: 'SIMULATION'
-            });
+            return res.status(500).send({ success: false, message: 'Cashfree API credentials not configured' });
         }
 
         const response = await axios.post(
@@ -251,7 +249,7 @@ router.all('/create_cashfree_order', async (req, res) => {
                     customer_phone: customerPhone
                 },
                 order_meta: {
-                    return_url: `https://dhode.in/payment/status?order_id={order_id}`
+                    return_url: `https://dhodebackend.onrender.com/admin/cashfree_return?order_id={order_id}`
                 }
             },
             {
@@ -270,7 +268,8 @@ router.all('/create_cashfree_order', async (req, res) => {
             cf_order_id: response.data.cf_order_id,
             payment_session_id: response.data.payment_session_id,
             order_status: response.data.order_status,
-            order_amount: response.data.order_amount
+            order_amount: response.data.order_amount,
+            environment: isProd ? 'production' : 'sandbox'
         });
     } catch (err) {
         console.error('[Cashfree] Error creating order:', err.response?.data || err.message);
@@ -280,6 +279,71 @@ router.all('/create_cashfree_order', async (req, res) => {
             raw: err.response?.data
         });
     }
+});
+
+// Cashfree Payment Gateway: Hosted Checkout HTML Page (for In-App WebView)
+router.get('/cashfree_checkout', (req, res) => {
+    const sessionId = (req.query.session_id || '').toString().replace(/[^a-zA-Z0-9_-]/g, '');
+    const envMode = (req.query.env || 'production').toString() === 'sandbox' ? 'sandbox' : 'production';
+
+    if (!sessionId) {
+        return res.status(400).send('<h3>Missing payment session ID</h3>');
+    }
+
+    res.setHeader('Content-Type', 'text/html');
+    return res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dhode Secure Payment</title>
+  <script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #f8fafc; color: #0f172a; }
+    .loader { border: 4px solid #e2e8f0; border-top: 4px solid #0284c7; border-radius: 50%; width: 40px; height: 40px; animation: spin 0.9s linear infinite; margin-bottom: 16px; }
+    @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    p { font-size: 15px; font-weight: 600; color: #334155; }
+  </style>
+</head>
+<body>
+  <div class="loader"></div>
+  <p>Redirecting to Cashfree Secure Checkout...</p>
+  <script>
+    window.addEventListener('DOMContentLoaded', function() {
+      try {
+        const cashfree = Cashfree({ mode: "${envMode}" });
+        cashfree.checkout({
+          paymentSessionId: "${sessionId}",
+          redirectTarget: "_self"
+        });
+      } catch (e) {
+        document.body.innerHTML = '<p style="color:#dc2626">Unable to load payment gateway. Please try again.</p>';
+      }
+    });
+  </script>
+</body>
+</html>`);
+});
+
+// Cashfree Payment Gateway: Return URL Landing Page
+router.get('/cashfree_return', (req, res) => {
+    const orderId = (req.query.order_id || '').toString().replace(/[^a-zA-Z0-9_-]/g, '');
+    res.setHeader('Content-Type', 'text/html');
+    return res.send(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Payment Complete</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #f8fafc; color: #0f172a; }
+    p { font-size: 16px; font-weight: 600; color: #0284c7; }
+  </style>
+</head>
+<body>
+  <p>Verifying payment for order ${orderId}...</p>
+</body>
+</html>`);
 });
 
 // Cashfree Payment Gateway: Verify Order Status
@@ -292,12 +356,12 @@ router.all('/verify_cashfree_order', async (req, res) => {
             return res.status(400).send({ success: false, message: 'orderId is required' });
         }
 
-        const appId = process.env.CASHFREE_APP_ID || '';
-        const secretKey = process.env.CASHFREE_SECRET_KEY || '';
-        const isProd = process.env.CASHFREE_ENV === 'PRODUCTION';
+        const appId = process.env.CASHFREE_APP_ID || '14853868b0acd9ffa3b3e99105c6835841';
+        const secretKey = process.env.CASHFREE_SECRET_KEY || 'cfsk_ma_prod_dbfc46e8ed51a43e874d26d9486c7f2c_a3f80b55';
+        const isProd = secretKey.startsWith('cfsk_ma_prod_') || process.env.CASHFREE_ENV === 'PRODUCTION';
         const cfBaseUrl = isProd ? 'https://api.cashfree.com/pg' : 'https://sandbox.cashfree.com/pg';
 
-        if (!appId || !secretKey || orderId.startsWith('DHODE_') || orderId.startsWith('session_sim_')) {
+        if (!appId || !secretKey || orderId.startsWith('session_sim_')) {
             return res.status(200).send({
                 success: true,
                 order_id: orderId,
