@@ -326,8 +326,11 @@ router.get('/cashfree_checkout', (req, res) => {
 });
 
 // Cashfree Payment Gateway: Return URL Landing Page
-router.get('/cashfree_return', (req, res) => {
+router.get('/cashfree_return', async (req, res) => {
     const orderId = (req.query.order_id || '').toString().replace(/[^a-zA-Z0-9_-]/g, '');
+    if (orderId.startsWith('SUB_')) {
+        await finalizeSubscriptionPayment(orderId).catch(err => console.error('[Subscription] return page:', err.message));
+    }
     res.setHeader('Content-Type', 'text/html');
     return res.send(`<!DOCTYPE html>
 <html lang="en">
@@ -1244,104 +1247,277 @@ router.all('/pay_with_coins', async (req, res) => {
     }
 });
 
-router.all('/activate_subscription', async (req, res) => {
-    try {
-        const params = { ...req.query, ...req.body };
-        const email = (params.email || '').trim();
-        const planName = params.plan;
-        const service = params.service || 'Laundry';
-        const washandfold = parseFloat(params.washandfold || 0);
-        const washandiron = parseFloat(params.washandiron || 0);
-        const totalVisit = parseInt(params.totalVisit || 4, 10);
-        const coinsUsed = parseInt(params.coinsUsed || 0, 10);
-        const date = moment().tz("Asia/Kolkata").add(30, "days").format("YYYY-MM-DD");
+// Closed: this granted a plan to anyone who called the URL, without payment.
+// Plans are now activated by finalizeSubscriptionPayment (below) or from the admin panel.
+router.all('/activate_subscription', (req, res) => {
+    return res.status(410).send({ acknowledged: false, error: 'Please update the app and pay online to subscribe.' });
+});
 
-        const user = await client.db("Dhode").collection("account").findOne({ email: email });
-        if (!user) return res.status(404).send({ acknowledged: false, error: 'User not found' });
+// ------------------ SUBSCRIPTION PAYMENTS (CASHFREE) ------------------
+// The server decides the amount from the plan stored in the database, and a plan is
+// activated only after Cashfree itself reports the order as PAID.
+const SUB_PUBLIC_URL = process.env.PUBLIC_URL || 'https://dhodebackend.onrender.com';
 
-        await client.db("Dhode").collection("account").updateOne(
-            { email: email },
-            {
-                $set: {
-                    subscription: planName,
-                    subscriptionService: service,
-                    washandfold: washandfold,
-                    washandiron: washandiron,
-                    totalVisit: totalVisit,
-                    endSubs: date
-                }
+const cashfreeConfig = () => {
+    const appId = process.env.CASHFREE_APP_ID || '14853868b0acd9ffa3b3e99105c6835841';
+    const secretKey = process.env.CASHFREE_SECRET_KEY || 'cfsk_ma_prod_dbfc46e8ed51a43e874d26d9486c7f2c_a3f80b55';
+    const isProd = secretKey.startsWith('cfsk_ma_prod_') || process.env.CASHFREE_ENV === 'PRODUCTION';
+    return {
+        isProd,
+        baseUrl: isProd ? 'https://api.cashfree.com/pg' : 'https://sandbox.cashfree.com/pg',
+        headers: {
+            'x-client-id': appId,
+            'x-client-secret': secretKey,
+            'x-api-version': '2023-08-01',
+            'Content-Type': 'application/json'
+        }
+    };
+};
+
+const subDb = () => client.db("Dhode");
+const subNow = () => moment().tz("Asia/Kolkata").format("YYYY-MM-DD HH:mm:ss");
+
+// Writes the purchased plan onto the account (same carry-forward rule as the admin panel).
+async function grantSubscription(payment) {
+    const accounts = subDb().collection("account");
+    const user = await accounts.findOne({ email: payment.email });
+    if (!user) throw new Error('User not found');
+
+    const plan = payment.plan;
+    const allowance = Number(plan.allowanceKg || plan.allowanceQty || 0);
+    const isIron = /iron/i.test(plan.name);
+    let fold = isIron ? 0 : allowance;
+    let iron = isIron ? allowance : 0;
+    let visits = Number(plan.visits || 4);
+
+    const today = moment().tz("Asia/Kolkata");
+    const expiry = moment(user.endSubs, "YYYY-MM-DD", true);
+    const stillActive = expiry.isValid() && expiry.isAfter(today);
+    let start = today;
+
+    if (plan.carryForward && stillActive && (user.subscriptionService || 'Laundry') === plan.service) {
+        fold += Math.max(0, parseFloat(user.washandfold) || 0);
+        iron += Math.max(0, parseFloat(user.washandiron) || 0);
+        visits += Math.max(0, parseInt(user.totalVisit, 10) || 0);
+        start = expiry;
+    }
+    const endSubs = start.clone().add(Number(plan.validityDays || 30), "days").format("YYYY-MM-DD");
+
+    await accounts.updateOne(
+        { _id: user._id },
+        {
+            $set: {
+                subscription: plan.name,
+                subscriptionService: plan.service,
+                washandfold: Number(fold.toFixed(2)),
+                washandiron: Number(iron.toFixed(2)),
+                totalVisit: visits,
+                endSubs
             }
+        }
+    );
+    return { user, endSubs };
+}
+
+// Coin deduction and referral reward. Runs after the plan is already granted.
+async function settleSubscriptionExtras(payment, user) {
+    const accounts = subDb().collection("account");
+    const coinLog = subDb().collection("coin_transactions");
+
+    if (payment.coins > 0) {
+        const available = typeof user.dhodeCoins === 'number' ? user.dhodeCoins : 0;
+        const deducted = Math.min(payment.coins, available);
+        await accounts.updateOne({ _id: user._id }, { $inc: { dhodeCoins: -deducted } });
+        await coinLog.insertOne({
+            email: payment.email,
+            type: 'USED',
+            coins: deducted,
+            reason: `Payment discount for ${payment.plan.name} subscription`,
+            date: subNow()
+        });
+    }
+
+    if (!user.referredBy || user.referralRewardIssued) return false;
+    const code = user.referredBy.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const referrer = await accounts.findOne({ referralCode: { $regex: new RegExp(`^${code}$`, 'i') } });
+    if (!referrer) return false;
+
+    // claim first so the reward can never be paid twice
+    const claim = await accounts.updateOne(
+        { _id: user._id, referralRewardIssued: { $ne: true } },
+        { $set: { referralRewardIssued: true, referralRewardDate: subNow() } }
+    );
+    if (!claim.modifiedCount) return false;
+
+    await accounts.updateOne({ _id: referrer._id }, { $inc: { dhodeCoins: 100 } });
+    await coinLog.insertOne({
+        email: referrer.email,
+        type: 'EARNED',
+        coins: 100,
+        reason: `Referral reward: ${user.name || user.email} purchased a subscription!`,
+        referredUser: user.email,
+        date: subNow()
+    });
+    return true;
+}
+
+// Safe to call any number of times for the same order (app, return page and webhook all do).
+async function finalizeSubscriptionPayment(orderId) {
+    const payments = subDb().collection("subscription_payments");
+    const payment = await payments.findOne({ orderId });
+    if (!payment) return { success: false, status: 'UNKNOWN_ORDER', message: 'Payment order not found' };
+
+    const done = (record) => ({
+        success: true,
+        status: 'ACTIVATED',
+        plan: record.plan.name,
+        endSubs: record.endSubs,
+        coinsUsed: record.coins,
+        referrerRewarded: !!record.referrerRewarded
+    });
+    if (payment.status === 'ACTIVATED') return done(payment);
+
+    if (payment.payable > 0) {
+        const cf = cashfreeConfig();
+        const { data } = await axios.get(`${cf.baseUrl}/orders/${encodeURIComponent(orderId)}`, { headers: cf.headers });
+        if (data.order_status !== 'PAID' || Number(data.order_amount) < payment.payable) {
+            return { success: false, status: data.order_status || 'PENDING', message: 'Payment not completed' };
+        }
+    }
+
+    // only one caller may activate
+    const claim = await payments.updateOne({ orderId, status: 'CREATED' }, { $set: { status: 'ACTIVATING' } });
+    if (!claim.modifiedCount) {
+        const latest = await payments.findOne({ orderId });
+        if (latest.status === 'ACTIVATED') return done(latest);
+        return { success: false, status: 'ACTIVATING', message: 'Activation in progress' };
+    }
+
+    let granted;
+    try {
+        granted = await grantSubscription(payment);
+    } catch (err) {
+        await payments.updateOne({ orderId }, { $set: { status: 'CREATED', lastError: err.message } });
+        throw err;
+    }
+
+    let referrerRewarded = false;
+    try {
+        referrerRewarded = await settleSubscriptionExtras(payment, granted.user);
+    } catch (err) {
+        console.error(`[Subscription ${orderId}] coins/referral failed:`, err.message);
+    }
+
+    const update = { status: 'ACTIVATED', endSubs: granted.endSubs, referrerRewarded, activatedAt: subNow() };
+    await payments.updateOne({ orderId }, { $set: update });
+    return done({ ...payment, ...update });
+}
+
+router.post('/create_subscription_payment', async (req, res) => {
+    try {
+        const email = String(req.body.email || '').trim();
+        const planId = String(req.body.planId || '');
+        const useCoins = req.body.useCoins === true || req.body.useCoins === 'true';
+
+        if (!email || !ObjectId.isValid(planId)) {
+            return res.status(400).send({ success: false, message: 'email and a valid planId are required' });
+        }
+        const user = await subDb().collection("account").findOne({ email });
+        if (!user) return res.status(404).send({ success: false, message: 'Account not found' });
+
+        const plan = await subDb().collection("subscription_plans").findOne({ _id: new ObjectId(planId), isActive: { $ne: false } });
+        const price = Number(plan && plan.price);
+        if (!plan || !(price > 0)) return res.status(404).send({ success: false, message: 'This plan is not available' });
+
+        const balance = typeof user.dhodeCoins === 'number' ? user.dhodeCoins : 0;
+        const coins = useCoins ? Math.max(0, Math.floor(Math.min(balance, price))) : 0;
+        const payable = Number((price - coins).toFixed(2));
+        const orderId = `SUB_${Date.now()}_${uuid.v4().slice(0, 8)}`;
+
+        const record = {
+            orderId,
+            email,
+            plan: {
+                id: planId,
+                name: plan.plan_name || plan.name,
+                service: plan.service || 'Laundry',
+                allowanceKg: plan.allowanceKg || plan.kgAllowance || 0,
+                allowanceQty: plan.allowanceQty || plan.quantityAllowance || 0,
+                visits: plan.visits || 4,
+                validityDays: plan.validityDays || 30,
+                carryForward: !!plan.carryForward
+            },
+            price,
+            coins,
+            payable,
+            status: 'CREATED',
+            createdAt: subNow()
+        };
+        await subDb().collection("subscription_payments").insertOne(record);
+
+        // fully covered by coins: nothing to charge
+        if (payable <= 0) {
+            return res.status(200).send({ ...(await finalizeSubscriptionPayment(orderId)), order_id: orderId, payable: 0 });
+        }
+
+        const phone = String(user.phone || email).replace(/\D/g, '').slice(-10);
+        const cf = cashfreeConfig();
+        const { data } = await axios.post(
+            `${cf.baseUrl}/orders`,
+            {
+                order_id: orderId,
+                order_amount: payable,
+                order_currency: 'INR',
+                customer_details: {
+                    customer_id: String(user._id),
+                    customer_name: user.name || 'Customer',
+                    customer_email: email.includes('@') ? email : `${phone || 'customer'}@dhode.in`,
+                    customer_phone: phone.length === 10 ? phone : '9999999999'
+                },
+                order_meta: {
+                    return_url: `${SUB_PUBLIC_URL}/admin/cashfree_return?order_id={order_id}`,
+                    notify_url: `${SUB_PUBLIC_URL}/admin/subscription_payment_webhook`
+                },
+                order_note: `Subscription: ${record.plan.name}`
+            },
+            { headers: cf.headers }
         );
 
-        let remainingUserCoins = typeof user.dhodeCoins === 'number' ? user.dhodeCoins : 0;
-
-        if (coinsUsed > 0) {
-            const actualDeduct = Math.min(coinsUsed, remainingUserCoins);
-            remainingUserCoins = Math.max(0, remainingUserCoins - actualDeduct);
-            await client.db("Dhode").collection("account").updateOne(
-                { email: email },
-                { $set: { dhodeCoins: remainingUserCoins } }
-            );
-            await client.db("Dhode").collection("coin_transactions").insertOne({
-                email: email,
-                type: 'USED',
-                coins: actualDeduct,
-                reason: `Payment discount for ${planName} subscription`,
-                date: moment().tz("Asia/Kolkata").format("YYYY-MM-DD HH:mm:ss")
-            });
-        }
-
-        // Award 100 Dhode Coins to Referrer when referred user buys a subscription (Rule: Only on subscription purchase)
-        let referrerRewarded = false;
-        let referrerEmail = null;
-        if (user.referredBy && !user.referralRewardIssued) {
-            const referrer = await client.db("Dhode").collection("account").findOne({
-                referralCode: { $regex: new RegExp(`^${user.referredBy.trim()}$`, 'i') }
-            });
-
-            if (referrer) {
-                const currentRefCoins = typeof referrer.dhodeCoins === 'number' ? referrer.dhodeCoins : 0;
-                await client.db("Dhode").collection("account").updateOne(
-                    { _id: referrer._id },
-                    { $set: { dhodeCoins: currentRefCoins + 100 } }
-                );
-
-                await client.db("Dhode").collection("coin_transactions").insertOne({
-                    email: referrer.email,
-                    type: 'EARNED',
-                    coins: 100,
-                    reason: `Referral reward: ${user.name || user.email} purchased a subscription!`,
-                    referredUser: user.email,
-                    date: moment().tz("Asia/Kolkata").format("YYYY-MM-DD HH:mm:ss")
-                });
-
-                const rewardTimestamp = moment().tz("Asia/Kolkata").format("YYYY-MM-DD HH:mm:ss");
-                await client.db("Dhode").collection("account").updateOne(
-                    { _id: user._id },
-                    { $set: { referralRewardIssued: true, referralRewardDate: rewardTimestamp } }
-                );
-                referrerRewarded = true;
-                referrerEmail = referrer.email;
-                console.log(`[Referral Reward] 100 Dhode Coins awarded to ${referrer.email} because ${user.email} purchased subscription ${planName}!`);
-            }
-        }
-
         return res.status(200).send({
-            acknowledged: true,
-            email: email,
-            subscription: planName,
-            service: service,
-            endSubs: date,
-            coinsUsed: coinsUsed,
-            remainingCoins: remainingUserCoins,
-            referrerRewarded: referrerRewarded,
-            message: referrerRewarded
-                ? `Subscription activated! Your referrer (${referrerEmail}) was awarded 100 Dhode Coins.`
-                : 'Subscription activated successfully!'
+            success: true,
+            status: 'PAYMENT_REQUIRED',
+            order_id: orderId,
+            payment_session_id: data.payment_session_id,
+            payable,
+            environment: cf.isProd ? 'production' : 'sandbox'
         });
     } catch (err) {
-        console.error("Error in activate_subscription:", err);
-        return res.status(500).send({ acknowledged: false, error: err.message });
+        console.error('[Subscription] create payment failed:', err.response?.data || err.message);
+        return res.status(500).send({ success: false, message: 'Could not start the payment. Please try again.' });
+    }
+});
+
+router.post('/confirm_subscription_payment', async (req, res) => {
+    try {
+        const orderId = String(req.body.orderId || '').trim();
+        if (!orderId) return res.status(400).send({ success: false, message: 'orderId is required' });
+        return res.status(200).send(await finalizeSubscriptionPayment(orderId));
+    } catch (err) {
+        console.error('[Subscription] confirm failed:', err.response?.data || err.message);
+        return res.status(500).send({ success: false, status: 'ERROR', message: 'Could not verify the payment yet.' });
+    }
+});
+
+// Cashfree server-to-server notice. Nothing in the body is trusted beyond the order id:
+// finalize re-checks the status with Cashfree.
+router.post('/subscription_payment_webhook', async (req, res) => {
+    try {
+        const orderId = String(req.body?.data?.order?.order_id || '');
+        if (orderId.startsWith('SUB_')) await finalizeSubscriptionPayment(orderId);
+        return res.status(200).send({ received: true });
+    } catch (err) {
+        console.error('[Subscription] webhook failed:', err.response?.data || err.message);
+        return res.status(500).send({ received: false });
     }
 });
 
